@@ -196,7 +196,7 @@ pio run -e ttgo-lora32-v21-sim -t upload
 ```
 
 - Definido en `platformio.ini` con `-DSIMULATION_MODE=1` y
-  `-DSIM_POLL_INTERVAL_MS=10000` (ciclo cada 10 s para la demo).
+  `-DSIM_POLL_INTERVAL_MS=30000` (ciclo cada 30 s, igual que producción).
 - Producción (`env:ttgo-lora32-v21`) sigue leyendo el bus RS485 real sin cambios.
 - El modelo (`include/SensorSimulator.h`, `src/SensorSimulator.cpp`) usa
   **127 V fase-neutro / 60 Hz**, con V/I/PF/frecuencia/energía coherentes:
