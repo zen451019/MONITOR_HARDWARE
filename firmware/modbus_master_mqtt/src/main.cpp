@@ -365,11 +365,15 @@ static bool publishBirthIfReady(const MeasureFrame* lastFrames,
         if (deviceBirthDone[d]) continue;
 
         const MeasureFrame* frame =
-            (lastFrames != nullptr && hasLast != nullptr && hasLast[d]) ? &lastFrames[d] : nullptr;
+            (lastFrames != nullptr && hasLast != nullptr && hasLast[d] &&
+             lastFrames[d].failStreak == 0)
+                ? &lastFrames[d]
+                : nullptr;
         if (spb::publishDeviceBirth(mqttClient, d, frame)) {
             deviceBirthDone[d] = true;
-            deviceOnline[d] = true;
-            LOG_I("Sparkplug: %s DBIRTH", kDevices[d].deviceId);
+            deviceOnline[d] = (frame != nullptr);
+            LOG_I("Sparkplug: %s DBIRTH%s", kDevices[d].deviceId,
+                  frame == nullptr ? " (sin datos, metricas null)" : "");
         } else {
             LOG_W("Sparkplug: fallo DBIRTH de %s; se reintenta", kDevices[d].deviceId);
         }

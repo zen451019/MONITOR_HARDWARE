@@ -291,6 +291,13 @@
 
 ## 6. Done
 
+### 2026-12-15 — DBIRTH con timestamp actual y sin valores viejos
+
+- `publishDeviceBirthInternal` usa `spb::nowMs()` para el timestamp del DBIRTH (ya no `frame->tsMs`); el birth nunca queda anterior al NBIRTH.
+- El retry de DBIRTH pasa `lastFrames[d]` solo si el Device esta sano (`failStreak == 0`); si no, publica metricas `null` y deja `deviceOnline = false`.
+- `AGENTS.md` actualizado.
+- Build: `firmware.bin` = 940,513 bytes (perfil SDM630 activo); tests nativos 15/15.
+
 ### 2026-12-15 — Perfiles de dispositivo en headers
 
 - `DevicesConfig.h` se dividio en `DevicesTypes.h` (structs), `DeviceProfile.h` (selector) y `devices/MedidorTrifasico.h` (tablas actuales renombradas `kTrifasico*`).

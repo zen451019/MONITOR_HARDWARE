@@ -235,6 +235,10 @@ Rules enforced by the code:
 - NBIRTH is published once per MQTT session. Each DBIRTH is tracked per device;
   a failed DBIRTH is retried without re-sending NBIRTH. Rebirth and reconnect
   reset all device birth state.
+- A DBIRTH timestamp is `spb::nowMs()` (publishing time, never older than
+  NBIRTH). The retry passes `lastFrames[d]` only when the device is healthy
+  (`failStreak == 0`); otherwise DBIRTH carries null metrics and leaves
+  `deviceOnline = false`.
 - Node health (`Modbus_ScanOK`) starts as `false` until the first polling cycle
   completes; `g_lastCycleOk` is written by `mainPollingTask` and read by `tareaRed`.
 - `SPB_MAX_METRICS = 24` **must** match `tools/sparkplug/sparkplug_b.options`.

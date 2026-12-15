@@ -284,7 +284,9 @@ bool publishDeviceBirthInternal(MqttTransport& mqtt, uint8_t deviceIndex,
     if (deviceIndex >= kDeviceCount) return false;
 
     const DeviceConfig& dev = kDevices[deviceIndex];
-    const uint64_t ts = (frame != nullptr && frame->tsMs != 0) ? frame->tsMs : spb::nowMs();
+    // El timestamp del birth es la hora del evento, no la del ultimo frame de
+    // datos (que puede ser anterior al NBIRTH o quedar viejo tras una caida).
+    const uint64_t ts = spb::nowMs();
     if (ts == 0) return false;
 
     memset(&g_payload, 0, sizeof(g_payload));
