@@ -62,6 +62,34 @@ void test_mb_byte_out_of_bounds(void) {
     TEST_ASSERT_EQUAL_UINT8(0, mb_byte(d, sizeof(d), sizeof(d)));
 }
 
+void test_mb_f32_be_positive(void) {
+    const uint8_t d[] = {0x43, 0x66, 0x00, 0x00};  // 230.0f
+    TEST_ASSERT_EQUAL_FLOAT(230.0f, mb_f32_be(d, sizeof(d), 0));
+}
+
+void test_mb_f32_be_register_offset(void) {
+    const uint8_t d[] = {0x00, 0x00, 0x43, 0x66, 0x00, 0x00};  // reg 1 = 230.0f
+    TEST_ASSERT_EQUAL_FLOAT(230.0f, mb_f32_be(d, sizeof(d), 1));
+}
+
+void test_mb_f32_be_negative(void) {
+    const uint8_t d[] = {0xBF, 0x80, 0x00, 0x00};  // -1.0f
+    TEST_ASSERT_EQUAL_FLOAT(-1.0f, mb_f32_be(d, sizeof(d), 0));
+}
+
+void test_mb_f32_be_zero(void) {
+    const uint8_t d[] = {0x00, 0x00, 0x00, 0x00};
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, mb_f32_be(d, sizeof(d), 0));
+}
+
+void test_mb_f32_be_bounds(void) {
+    const uint8_t d[] = {0x43, 0x66, 0x00};
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, mb_f32_be(d, sizeof(d), 0));
+
+    const uint8_t d2[] = {0x43, 0x66, 0x00, 0x00};
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, mb_f32_be(d2, sizeof(d2), 1));
+}
+
 int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
@@ -77,5 +105,10 @@ int main(int argc, char** argv) {
     RUN_TEST(test_mb_i32_bounds);
     RUN_TEST(test_mb_byte_in_bounds);
     RUN_TEST(test_mb_byte_out_of_bounds);
+    RUN_TEST(test_mb_f32_be_positive);
+    RUN_TEST(test_mb_f32_be_register_offset);
+    RUN_TEST(test_mb_f32_be_negative);
+    RUN_TEST(test_mb_f32_be_zero);
+    RUN_TEST(test_mb_f32_be_bounds);
     return UNITY_END();
 }

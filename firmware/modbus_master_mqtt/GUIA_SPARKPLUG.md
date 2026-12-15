@@ -202,7 +202,7 @@ constexpr uint8_t SPB_DEVICE_DEATH_CYCLES = 3;
 ### 5.6 Fallo parcial de un bloque
 
 Si falla un solo bloque, el Device sigue online. Las metricas de ese bloque salen con `is_null=true` y las demas siguen con valores.
-Para probarlo sin hardware especial, cambia temporalmente una direccion de `kMeterBlocks` en `include/DevicesConfig.h` y observa el `DDATA`.
+Para probarlo sin hardware especial, cambia temporalmente una direccion de `kTrifasicoBlocks` en `include/devices/MedidorTrifasico.h` y observa el `DDATA`.
 
 ## 6. Limpieza de topics viejos
 
@@ -240,10 +240,13 @@ El antiguo topic `application/.../event/up` no era retained, pero puede quedar e
 #define SPB_NTP2       "time.nist.gov"
 ```
 
-`include/DevicesConfig.h`:
+El perfil activo se elige en `include/DeviceProfile.h`; los datos del dispositivo
+estan en `include/devices/<Nombre>.h` (hoy el activo es `include/devices/Sdm630Mct.h`):
 
 ```cpp
-{ "medidor_trifasico_1", 1, 10, 2000, ... }
+constexpr DeviceConfig kSdm630Device = {
+    "sdm630_1", 1, 10, MODBUS_DEFAULT_TIMEOUT_MS, ...
+};
 ```
 
 - `deviceId`: nombre del Device en Sparkplug.
@@ -269,14 +272,20 @@ Notas:
 
 ## 9. Agregar un segundo medidor
 
-Edita `include/DevicesConfig.h`:
+`kDevices[]` se arma en `include/DevicesConfig.h` a partir del perfil activo.
+Para agregar otro medidor del mismo modelo, agrega otra entrada con otro
+`slaveId` y otro `aliasBase`:
 
 ```cpp
 constexpr DeviceConfig kDevices[] = {
-    { "medidor_trifasico_1", 1, 10, 2000, kMeterBlocks, ..., kMeterMetrics, ... },
-    { "medidor_trifasico_2", 2, 30, 2000, kMeterBlocks, ..., kMeterMetrics, ... },
+    kTrifasicoDevice,
+    { "medidor_trifasico_2", 2, 30, MODBUS_DEFAULT_TIMEOUT_MS,
+      kTrifasicoBlocks, arrayCount(kTrifasicoBlocks),
+      kTrifasicoSignals, arrayCount(kTrifasicoSignals),
+      kTrifasicoMetrics, arrayCount(kTrifasicoMetrics) },
 };
 ```
 
-Si es otro modelo de medidor, define sus propios `kOtherBlocks`, `kOtherSignals` y `kOtherMetrics` y apunta esa entrada a esos arrays.
+Para otro modelo, crea un perfil propio en `include/devices/<Nombre>.h` con sus
+arrays y su `DeviceConfig`, y seleccionalo en `include/DeviceProfile.h`.
 No hay que tocar `SparkplugB.cpp` ni el loop de polling.

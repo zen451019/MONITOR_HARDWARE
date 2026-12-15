@@ -291,6 +291,22 @@
 
 ## 6. Done
 
+### 2026-12-15 — Perfiles de dispositivo en headers
+
+- `DevicesConfig.h` se dividio en `DevicesTypes.h` (structs), `DeviceProfile.h` (selector) y `devices/MedidorTrifasico.h` (tablas actuales renombradas `kTrifasico*`).
+- `DevicesConfig.h` arma `kDevices[]` desde el perfil activo; el resto del firmware no cambia.
+- Perfil activo por defecto: `DEVICE_PROFILE_TRIFASICO`.
+- `AGENTS.md`, `TUTORIAL_MODBUS.md` y `GUIA_SPARKPLUG.md` actualizados.
+- Build: `firmware.bin` = 941,689 bytes; tests nativos 10/10.
+
+### 2026-12-15 — Perfil SDM630MCT + helper de float big-endian
+
+- `mb_f32_be` en `include/ModbusDecode.h` (IEEE-754 binary32 big-endian, registro MSB primero) + 5 tests nativos.
+- `include/devices/Sdm630Mct.h`: esclavo 1 (direccion del medidor de pruebas), FC `0x04`, 7 bloques, 12 senales, 12 metricas; perfil activo en `include/DeviceProfile.h`.
+- Decodificacion de voltajes linea-linea y potencia reactiva/PF desde los registros contiguos; potencias y frecuencia en bloques separados para no cruzar direcciones no documentadas.
+- `AGENTS.md`, `TUTORIAL_MODBUS.md` y `GUIA_SPARKPLUG.md` actualizados.
+- Build: `firmware.bin` = 940,457 bytes (perfil SDM630 activo); tests nativos 15/15.
+
 ### 2026-11-04 — P2-02 + P2-03 (`docs: update Modbus tutorial and Sparkplug verification workflow`)
 
 - `TUTORIAL_MODBUS.md` reescrito para `DevicesConfig.h` + Sparkplug B; sin JSON/LoRa/`tareaMqtt`/`kBlocks`.

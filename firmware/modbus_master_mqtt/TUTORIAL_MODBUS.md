@@ -1,7 +1,8 @@
 # Tutorial: como funciona y como se extiende el Modbus de `modbus_master_mqtt`
 
 > **Arquitectura actual:** Modbus RTU -> `MeasureFrame` -> cola -> Sparkplug B por MQTT.
-> La configuracion declarativa esta en `include/DevicesConfig.h`.
+> La configuracion declarativa esta en `include/DeviceProfile.h` (perfil activo) y
+> `include/devices/<Nombre>.h`; `include/DevicesConfig.h` arma `kDevices[]`.
 > Los helpers de decodificacion estan en `include/ModbusDecode.h`.
 > Las tareas estan en `src/main.cpp` y el payload Sparkplug en `src/SparkplugB.cpp`.
 > No hay JSON ni payload LoRa en este firmware.
@@ -26,7 +27,7 @@ mainPollingTask (core 0)                         tareaRed (core 1)
 
 ---
 
-## 2. Modelo de datos (`include/DevicesConfig.h`)
+## 2. Modelo de datos (`include/DevicesTypes.h` + `include/devices/*.h`)
 
 ### 2.1 Bloque (`ModbusBlock`)
 
@@ -84,14 +85,27 @@ struct DeviceConfig {
 };
 ```
 
-La tabla es `kDevices[]`. Agregar un medidor = agregar una entrada con
-`deviceId`, `slaveId`, `aliasBase` unico y sus arrays.
+Las estructuras comunes estan en `include/DevicesTypes.h`. Cada perfil de
+dispositivo define sus bloques, senales, metricas y un `DeviceConfig` en
+`include/devices/<Nombre>.h`. `include/DevicesConfig.h` selecciona el perfil
+segun `ACTIVE_DEVICE_PROFILE` (en `include/DeviceProfile.h`) y arma `kDevices[]`.
+Para cambiar de dispositivo de pruebas edita solo `ACTIVE_DEVICE_PROFILE`; los
+perfiles no se borran.
 
-El medidor actual es `medidor_trifasico_1`:
+El perfil activo actual es `SDM630` (`include/devices/Sdm630Mct.h`), dispositivo
+`sdm630_1`:
+
+- slave `1`, FC `0x04`, alias base `10`, timeout `500 ms`
+- 7 bloques, 12 senales, 12 metricas
+- valores IEEE-754 float big-endian decodificados con `mb_f32_be`
+- `kSdm630Blocks`, `kSdm630Signals`, `kSdm630Metrics`, `kSdm630Device`
+
+El perfil `TRIFASICO` (`include/devices/MedidorTrifasico.h`) conserva el medidor
+anterior `medidor_trifasico_1`:
 
 - slave `1`, alias base `10`, timeout `500 ms`
 - 4 bloques, 17 senales, 17 metricas
-- `kMeterBlocks`, `kMeterSignals`, `kMeterMetrics`
+- `kTrifasicoBlocks`, `kTrifasicoSignals`, `kTrifasicoMetrics`, `kTrifasicoDevice`
 
 ---
 
@@ -101,6 +115,7 @@ El medidor actual es `medidor_trifasico_1`:
 uint16_t mb_u16(const uint8_t* d, size_t len, uint16_t reg);
 int32_t  mb_i32(const uint8_t* d, size_t len, uint16_t reg);
 uint8_t  mb_byte(const uint8_t* d, size_t len, uint16_t i);
+float    mb_f32_be(const uint8_t* d, size_t len, uint16_t reg);
 ```
 
 - `reg` es el offset **en registros dentro del bloque** (0 = primer registro).
@@ -115,13 +130,18 @@ uint8_t  mb_byte(const uint8_t* d, size_t len, uint16_t i);
 
 ## 4. Orden de bytes (importante)
 
-El medidor manda **little-endian puro**:
+El medidor trifasico manda **little-endian puro**:
 
 - Dentro de cada registro: byte bajo primero.
 - En valores de 32 bits: palabra baja primero.
 
-Por eso los helpers decodifican directo. Si un dispositivo nuevo usa otro orden,
-agrega un helper nuevo (por ejemplo `mb_u16_be`) y sus tests; no cambies los actuales.
+Por eso `mb_u16`/`mb_i32` decodifican directo y las lambdas aplican la escala.
+
+El SDM630MCT manda **float IEEE-754 de 32 bits big-endian**: registro MSB
+primero y byte alto primero. Por eso usa `mb_f32_be` y no aplica escala.
+
+Si un dispositivo nuevo usa otro orden o formato, agrega un helper nuevo y sus
+tests; no cambies los actuales.
 
 ---
 
@@ -141,7 +161,7 @@ Ejemplo: frecuencia B/C en el bloque 0 (`0x0007`, `0x0008`).
 
 ### Caso B: bloque nuevo
 
-1. Agrega el bloque a `dev.blocks` (o a `kMeterBlocks`).
+1. Agrega el bloque a `dev.blocks` (o a `kTrifasicoBlocks` en `include/devices/MedidorTrifasico.h`).
 2. Agrega las senales con el nuevo `blockIndex`.
 3. Ajusta `blockCount` (con `arrayCount` no hace falta si usas el array completo).
 
@@ -151,7 +171,7 @@ Ejemplo: frecuencia B/C en el bloque 0 (`0x0007`, `0x0008`).
 
 ### Caso C: publicar una metrica nueva
 
-Agrega una entrada a `kMeterMetrics` con:
+Agrega una entrada a `kTrifasicoMetrics` (o al array de metricas del perfil activo) con:
 
 - `sensorType` y `channel` de la senal.
 - `datatype` Sparkplug (`SPB_DT_FLOAT`, `SPB_DT_INT32`, etc.).
@@ -208,8 +228,8 @@ Pasos:
 1. Define el ID en `include/SensorRegistry.h`.
 2. Si superas 8 tipos, sube `MQTT_MAX_SENSORS` en `MeasureFrame.h`.
 3. Si superas 4 canales por tipo, sube `MQTT_MAX_CHANNELS`.
-4. Agrega bloque/senal en `DevicesConfig.h`.
-5. Agrega la metrica en `kMeterMetrics` con `offset` unico.
+4. Agrega bloque/senal en el perfil activo (`include/devices/MedidorTrifasico.h`).
+5. Agrega la metrica en `kTrifasicoMetrics` (o en el perfil activo) con `offset` unico.
 
 Los IDs de `SensorRegistry.h` son **indices logicos de este firmware**; no son
 un formato de wire LoRa ni un Activate Byte.
@@ -299,8 +319,8 @@ Un ciclo birth/data no debe producir `[WARN]`.
 
 1. Ver el manual del medidor: direccion, tipo y escala.
 2. Decidir si va en un bloque existente o en uno nuevo.
-3. Agregar/extender el bloque en `DevicesConfig.h`.
+3. Agregar/extender el bloque en el perfil activo (`include/devices/<Nombre>.h`).
 4. Agregar la senal con su `decode` usando `mb_*`.
-5. Agregar la metrica en `kMeterMetrics` con `offset` unico.
+5. Agregar la metrica en el array de metricas del perfil con `offset` unico.
 6. Si es un tipo nuevo, actualizar `SensorRegistry.h` y los topes de `MeasureFrame.h`.
 7. Compilar, flashear y validar con MQTT Viewer y el decoder.

@@ -3,7 +3,7 @@
 > Context file for AI coding agents (opencode, Cursor, Claude Code, etc.).
 > Read this before editing. Keep it short; prefer references to code over copies.
 >
-> **Last verified:** 2026-11-04
+> **Last verified:** 2026-12-15
 > **Scope:** this folder only (`firmware/modbus_master_mqtt`). Other firmware
 > variants in the repo are out of scope.
 
@@ -36,7 +36,9 @@ file. If a value here disagrees with code, the code wins — and this file is st
 **Read first (small, high-signal):**
 
 1. `platformio.ini` — target, libraries, monitor speed.
-2. `include/DevicesConfig.h` — devices, Modbus blocks/signals, Sparkplug metrics.
+2. `include/DeviceProfile.h` + `include/devices/*.h` — active device profile,
+   Modbus blocks/signals, Sparkplug metrics. `include/DevicesConfig.h` selects
+   the active profile and builds `kDevices[]`.
 3. `include/ModbusConfig.h` — RS485 bus params, decode helpers, poll interval.
 4. `include/SparkplugConfig.h` — datatypes, aliases, limits.
 5. `src/main.cpp` — tasks, state machine, queue, publish flow.
@@ -145,7 +147,11 @@ mainPollingTask (core 0)                       tareaRed (core 1)
 
 ## 5. Modbus model
 
-Configuration lives in `include/DevicesConfig.h`:
+Types live in `include/DevicesTypes.h`; each test-device profile keeps its
+blocks/signals/metrics in `include/devices/<Nombre>.h`, selected by
+`ACTIVE_DEVICE_PROFILE` in `include/DeviceProfile.h`. `include/DevicesConfig.h`
+builds `kDevices[]` from the active profile (`SDM630` is active right now;
+`TRIFASICO` profile remains available in `include/devices/MedidorTrifasico.h`):
 
 - `ModbusBlock` = one contiguous register read (function code + start + count).
 - `ModbusSignal` = one decoded value (sensor type + channel + block index +
@@ -153,7 +159,8 @@ Configuration lives in `include/DevicesConfig.h`:
 - `SpbMetricDef` = one Sparkplug metric (sensor type + channel + datatype +
   alias offset + name).
 - `DeviceConfig` = one slave: id, slave address, alias base, timeout, arrays.
-- `kDevices[]` is the device table. Adding a meter = adding one entry.
+- `kDevices[]` is the active device table. Adding a meter = adding an entry (or
+  another profile header).
 
 Bus parameters (`include/ModbusConfig.h`):
 
@@ -166,19 +173,25 @@ Bus parameters (`include/ModbusConfig.h`):
 | Poll interval | 30000 ms (`POLL_INTERVAL_MS`) |
 | DE/RE pin | `-1` (auto-direction transceiver) |
 
-Worst-case scan: one 4-block device = 4\*500 + 3\*10 = **~2.03 s**;
-8 devices = **~16.3 s**, still below `POLL_INTERVAL_MS`.
+Worst-case scan: TRIFASICO one 4-block device = 4\*500 + 3\*10 = **~2.03 s**
+(8 devices ~16.3 s); SDM630 one 7-block device = 7\*500 + 6\*10 = **~3.56 s**
+(8 devices ~28.5 s). Both below `POLL_INTERVAL_MS`.
 
-Decode helpers: `mb_u16`, `mb_i32`, `mb_byte` (`include/ModbusDecode.h`, pure
-C++ and host-tested). The meter sends **pure little-endian** (low byte / low
-word first). Bounds guards return 0 instead of reading out of range.
+Decode helpers: `mb_u16`, `mb_i32`, `mb_byte`, `mb_f32_be`
+(`include/ModbusDecode.h`, pure C++ and host-tested). TRIFASICO sends **pure
+little-endian** scaled integers (low byte / low word first). SDM630MCT sends
+**big-endian IEEE-754 floats** (MSB register first, high byte first). Bounds
+guards return 0 instead of reading out of range.
 
 Modbus exception responses are reported with `err=3` (`ERROR_EXCEPTION`) and
 `exception_code` set to the raw Modbus code (0x01..0x0B). eModbus `getError()`
 already strips the 0x80 bit from the function code.
 
-Current device: `medidor_trifasico_1`, slave `1`, alias base `10`, 4 blocks,
-17 Sparkplug metrics.
+Current active device (profile `SDM630`, `include/devices/Sdm630Mct.h`, selected
+in `include/DeviceProfile.h`): `sdm630_1`, slave `1`, alias base `10`, 7 blocks,
+12 Sparkplug metrics, big-endian floats via `mb_f32_be`. Profile `TRIFASICO`
+(`include/devices/MedidorTrifasico.h`): `medidor_trifasico_1`, slave `1`, alias
+base `10`, 4 blocks, 17 Sparkplug metrics.
 
 > **Hardware note:** the RS485 transceiver is auto-direction; `deRePin = -1` and
 > no DE/RE GPIO is driven. TX is GPIO12 (MTDI strapping): verify reliable cold
@@ -238,16 +251,22 @@ commit real credentials or the local broker address.
 
 ## 7. How to extend
 
-**Add a block:** append to the device's blocks array and bump `blockCount`.
+**Switch test device:** edit `ACTIVE_DEVICE_PROFILE` in `include/DeviceProfile.h`;
+all profile headers in `include/devices/` are kept in-tree.
 
-**Add a signal:** append to the signals array; set `blockIndex`, `sensorType`,
-`channel`, and a decode lambda. Reuse `mb_u16`/`mb_i32`/`mb_byte`.
+**Add a block:** append to the active profile's blocks array and bump `blockCount`.
 
-**Add a published metric:** append to the metrics array with a unique `offset`;
-`alias = device.aliasBase + offset`. Reserve contiguous alias ranges per device.
+**Add a signal:** append to the profile's signals array; set `blockIndex`,
+`sensorType`, `channel`, and a decode lambda. Reuse
+`mb_u16`/`mb_i32`/`mb_byte`/`mb_f32_be`.
 
-**Add a device:** append to `kDevices[]` with a unique `deviceId`, `slaveId`, and
-an `aliasBase` above the previous device's range. Keep
+**Add a published metric:** append to the profile's metrics array with a unique
+`offset`; `alias = device.aliasBase + offset`. Reserve contiguous alias ranges
+per device.
+
+**Add a device:** add a profile header in `include/devices/` with a unique
+`deviceId`, `slaveId`, and an `aliasBase` above the previous device's range,
+then select/include it from `DevicesConfig.h`. Keep
 `static_assert(kDeviceCount <= kMaxDevices)`.
 
 **Change poll rate:** `POLL_INTERVAL_MS` in `include/ModbusConfig.h`.
