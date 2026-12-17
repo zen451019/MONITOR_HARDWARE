@@ -241,9 +241,13 @@ void mainPollingTask(void *pvParameters) {
                     }
                 }
 
-                // Pad per-request to 4-byte boundary (each channel = 32-bit block)
+                // Pad per-request to a 4-byte block. For a signed 16-bit value the
+                // high bytes are sign-extended so the block is a valid big-endian
+                // int32 (e.g. -5 C -> FF FF FF FB); unsigned values are zero-extended.
+                const uint8_t padByte =
+                    (req.signed16 && bytes.size() == 2 && (bytes[0] & 0x80)) ? 0xFF : 0x00;
                 while (bytes.size() % 4 != 0) {
-                    bytes.insert(bytes.begin(), 0x00);
+                    bytes.insert(bytes.begin(), padByte);
                 }
 
                 // Word swap for 32-bit values when device sends LOW word first

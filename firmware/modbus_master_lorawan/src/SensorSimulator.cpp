@@ -7,7 +7,7 @@
 #include "Log.h"
 
 // =================================================================================================
-// Internal state
+// Internal state — three-phase generator set (DSE6120 GenComm addresses)
 // =================================================================================================
 
 enum class SimFault : uint8_t {
@@ -28,6 +28,13 @@ static float   s_voltage[3];
 static float   s_current[3];
 static float   s_pf[3];
 static float   s_freq;
+static float   s_coolant;
+static float   s_oilPress;
+static float   s_battVolts;
+static float   s_altVolts;
+static float   s_fuelLevel;
+static uint32_t s_runSeconds;
+static uint32_t s_numStarts;
 static double  s_energyKwh;
 
 static float   s_pTotal;
@@ -65,18 +72,15 @@ static const char* faultName(SimFault fault) {
     }
 }
 
-static void putReg16(ModbusApiResult& r, size_t offset, uint16_t value) {
-    r.data[offset]     = (uint8_t)(value & 0xFF);
-    r.data[offset + 1] = (uint8_t)((value >> 8) & 0xFF);
+// DSE GenComm encoding: per register high byte first; 32-bit values high word first.
+static void putReg16BE(ModbusApiResult& r, size_t offset, uint16_t value) {
+    r.data[offset]     = (uint8_t)((value >> 8) & 0xFF);
+    r.data[offset + 1] = (uint8_t)(value & 0xFF);
 }
 
-// The meter sends 32-bit values low-word first, and each word low-byte first.
-static void putReg32(ModbusApiResult& r, size_t offset, int32_t value) {
-    const uint32_t u  = (uint32_t)value;
-    const uint16_t lo = (uint16_t)(u & 0xFFFF);
-    const uint16_t hi = (uint16_t)(u >> 16);
-    putReg16(r, offset,     lo);
-    putReg16(r, offset + 2, hi);
+static void putReg32BE(ModbusApiResult& r, size_t offset, uint32_t value) {
+    putReg16BE(r, offset,     (uint16_t)(value >> 16));
+    putReg16BE(r, offset + 2, (uint16_t)(value & 0xFFFF));
 }
 
 static uint16_t toU16(float value, float scale) {
@@ -84,6 +88,13 @@ static uint16_t toU16(float value, float scale) {
     if (scaled < 0.0f) scaled = 0.0f;
     if (scaled > 65535.0f) scaled = 65535.0f;
     return (uint16_t)std::lroundf(scaled);
+}
+
+static int16_t toS16(float value, float scale) {
+    float scaled = value * scale;
+    if (scaled < -32768.0f) scaled = -32768.0f;
+    if (scaled >  32767.0f) scaled =  32767.0f;
+    return (int16_t)std::lroundf(scaled);
 }
 
 // =================================================================================================
@@ -101,33 +112,31 @@ static void applyNormalWalk() {
 
     s_freq = clampf(s_freq + randRange(-0.015f, 0.015f),
                     SIM_FREQ_NORMAL_MIN + 0.2f, SIM_FREQ_NORMAL_MAX - 0.2f);
+
+    s_coolant   = clampf(s_coolant + randRange(-0.3f, 0.3f), 40.0f, 95.0f);
+    s_oilPress  = clampf(s_oilPress + randRange(-4.0f, 4.0f), 250.0f, 700.0f);
+    s_battVolts = clampf(s_battVolts + randRange(-0.02f, 0.02f), 26.8f, 28.6f);
+    s_altVolts  = clampf(s_altVolts + randRange(-0.02f, 0.02f), 13.6f, 14.6f);
 }
 
 static void applyFaultEffect() {
     switch (s_fault) {
         case SimFault::SAG:
-            for (int k = 0; k < 3; ++k) {
-                s_voltage[k] = randRange(106.0f, 112.0f);
-            }
+            for (int k = 0; k < 3; ++k) s_voltage[k] = randRange(106.0f, 112.0f);
             break;
 
         case SimFault::SWELL:
-            for (int k = 0; k < 3; ++k) {
-                s_voltage[k] = randRange(143.0f, 149.0f);
-            }
+            for (int k = 0; k < 3; ++k) s_voltage[k] = randRange(143.0f, 149.0f);
             break;
 
         case SimFault::OVERCURRENT: {
             const int phase = (int)random(0, 3);
-            s_current[phase] = randRange(SIM_CURRENT_ALERT + 1.0f,
-                                         SIM_CURRENT_ALERT + 6.0f);
+            s_current[phase] = randRange(SIM_CURRENT_ALERT + 1.0f, SIM_CURRENT_ALERT + 6.0f);
             break;
         }
 
         case SimFault::PF_DROP:
-            for (int k = 0; k < 3; ++k) {
-                s_pf[k] = randRange(0.55f, 0.75f);
-            }
+            for (int k = 0; k < 3; ++k) s_pf[k] = randRange(0.55f, 0.75f);
             break;
 
         case SimFault::FREQ_DRIFT:
@@ -140,6 +149,7 @@ static void applyFaultEffect() {
                 s_current[k] = randRange(18.0f, 24.0f);
                 s_voltage[k] = randRange(118.0f, 124.0f);
             }
+            s_coolant = randRange(92.0f, 105.0f);
             break;
 
         default:
@@ -162,7 +172,7 @@ static void computeDerived() {
     float sTotal = 0.0f;
 
     for (int k = 0; k < 3; ++k) {
-        const float pf      = clampf(s_pf[k], 0.0f, 0.999f);
+        const float pf       = clampf(s_pf[k], 0.0f, 0.999f);
         const float apparent = s_voltage[k] * s_current[k];
         const float active   = apparent * pf;
         const float reactive = apparent * sqrtf(1.0f - pf * pf);
@@ -198,7 +208,14 @@ void sim_init() {
         s_pf[k]      = clampf(kPfBase[k] + randRange(-0.005f, 0.005f), 0.88f, 0.99f);
     }
     s_freq      = SIM_NOMINAL_FREQ + randRange(-0.03f, 0.03f);
-    s_energyKwh = SIM_ENERGY_START_KWH;
+    s_coolant   = SIM_COOLANT_TEMP_C + randRange(-1.0f, 1.0f);
+    s_oilPress  = SIM_OIL_PRESS_KPA + randRange(-10.0f, 10.0f);
+    s_battVolts = SIM_BATT_VOLTS + randRange(-0.1f, 0.1f);
+    s_altVolts  = SIM_ALT_VOLTS + randRange(-0.05f, 0.05f);
+    s_fuelLevel = SIM_FUEL_LEVEL_PCT;
+    s_runSeconds = SIM_RUN_SECONDS_START;
+    s_numStarts  = SIM_STARTS_START;
+    s_energyKwh  = SIM_ENERGY_START_KWH;
 
     s_fault            = SimFault::NONE;
     s_faultCyclesLeft  = 0;
@@ -206,10 +223,10 @@ void sim_init() {
 
     computeDerived();
 
-    LOG_I("[SIM] Estado inicial: V=%.1f/%.1f/%.1f V, I=%.2f/%.2f/%.2f A, PF=%.2f, F=%.2f Hz, E=%.1f kWh",
+    LOG_I("[SIM] DSE6120 estado inicial: V=%.1f/%.1f/%.1f V, I=%.2f/%.2f/%.2f A, PF=%.2f, F=%.2f Hz, rpm=%.0f, E=%.1f kWh",
           s_voltage[0], s_voltage[1], s_voltage[2],
           s_current[0], s_current[1], s_current[2],
-          s_pfTotal, s_freq, s_energyKwh);
+          s_pfTotal, s_freq, (double)(s_freq / 60.0f * 1800.0f), s_energyKwh);
 }
 
 void sim_begin_cycle(uint32_t dtMs) {
@@ -240,12 +257,13 @@ void sim_begin_cycle(uint32_t dtMs) {
 
     // Energy integration: W * s / 3.6e6 = kWh
     s_energyKwh += (double)s_pTotal * ((double)dtMs / 1000.0) / 3600000.0;
+    s_runSeconds += dtMs / 1000UL;
 
-    LOG_I("[SIM] V=%.1f/%.1f/%.1f V I=%.2f/%.2f/%.2f A PF=%.3f P=%.0f W Q=%.0f var S=%.0f VA F=%.2f Hz E=%.1f kWh [%s]",
+    LOG_I("[SIM] V=%.1f/%.1f/%.1f V I=%.2f/%.2f/%.2f A PF=%.3f P=%.0f W Q=%.0f var S=%.0f VA F=%.2f Hz Tc=%.0f C [%s]",
           s_voltage[0], s_voltage[1], s_voltage[2],
           s_current[0], s_current[1], s_current[2],
           s_pfTotal, s_pTotal, s_qTotal, s_sTotal,
-          s_freq, s_energyKwh, faultName(s_fault));
+          s_freq, s_coolant, faultName(s_fault));
 }
 
 ModbusApiResult sim_read_registers(uint8_t slaveId, uint8_t functionCode,
@@ -263,66 +281,45 @@ ModbusApiResult sim_read_registers(uint8_t slaveId, uint8_t functionCode,
         return r;
     }
 
-    const int32_t pRaw  = (int32_t)std::lroundf(s_pTotal * 10.0f);
-    const int32_t qRaw  = (int32_t)std::lroundf(s_qTotal * 10.0f);
-    const int32_t sRaw  = (int32_t)std::lroundf(s_sTotal * 10.0f);
-    const int32_t eRaw  = (int32_t)std::lroundf((float)(s_energyKwh * 10.0));
+    const uint32_t rpm = (uint32_t)std::lroundf(s_freq / 60.0f * 1800.0f);
+    const uint16_t status = (s_fault == SimFault::NONE) ? 0x0000 : (1u << 10); // warning bit
 
     switch (startAddr) {
-        // Voltaje Fase A/B/C (u16, 0.1 V)
-        case 0x0000:
-            putReg16(r, 0, toU16(s_voltage[0], 10.0f));
-            break;
-        case 0x0001:
-            putReg16(r, 0, toU16(s_voltage[1], 10.0f));
-            break;
-        case 0x0002:
-            putReg16(r, 0, toU16(s_voltage[2], 10.0f));
-            break;
+        // --- engine / plant (16-bit) ---
+        case 0x0400: putReg16BE(r, 0, toU16(s_oilPress, 1.0f)); break;                 // oil_press
+        case 0x0401: putReg16BE(r, 0, (uint16_t)toS16(s_coolant, 1.0f)); break;        // coolant_temp (s16)
+        case 0x0403: putReg16BE(r, 0, toU16(s_fuelLevel, 1.0f)); break;                // fuel_level
+        case 0x0404: putReg16BE(r, 0, toU16(s_altVolts, 10.0f)); break;                // charge_alt_v
+        case 0x0405: putReg16BE(r, 0, toU16(s_battVolts, 10.0f)); break;               // batt_volts
+        case 0x0406: putReg16BE(r, 0, (uint16_t)rpm); break;                           // engine_rpm
+        case 0x0407: putReg16BE(r, 0, toU16(s_freq, 10.0f)); break;                    // gen_freq
 
-        // Corriente Fase A/B/C (u16, 0.01 A)
-        case 0x0003:
-            putReg16(r, 0, toU16(s_current[0], 100.0f));
-            break;
-        case 0x0004:
-            putReg16(r, 0, toU16(s_current[1], 100.0f));
-            break;
-        case 0x0005:
-            putReg16(r, 0, toU16(s_current[2], 100.0f));
-            break;
+        // --- generator voltages (32-bit, 0.1 V) ---
+        case 0x0408: putReg32BE(r, 0, (uint32_t)std::lroundf(s_voltage[0] * 10.0f)); break;
+        case 0x040A: putReg32BE(r, 0, (uint32_t)std::lroundf(s_voltage[1] * 10.0f)); break;
+        case 0x040C: putReg32BE(r, 0, (uint32_t)std::lroundf(s_voltage[2] * 10.0f)); break;
 
-        // Frecuencia Fase A (u16, 0.01 Hz)
-        case 0x0006:
-            putReg16(r, 0, toU16(s_freq, 100.0f));
-            break;
+        // --- generator currents (32-bit, 0.1 A) ---
+        case 0x0414: putReg32BE(r, 0, (uint32_t)std::lroundf(s_current[0] * 10.0f)); break;
+        case 0x0416: putReg32BE(r, 0, (uint32_t)std::lroundf(s_current[1] * 10.0f)); break;
+        case 0x0418: putReg32BE(r, 0, (uint32_t)std::lroundf(s_current[2] * 10.0f)); break;
 
-        // Potencia activa total (int32, 0.1 W, low word first)
-        case 0x0020:
-            putReg32(r, 0, pRaw);
-            break;
+        // --- mains frequency (no grid in this model) ---
+        case 0x0423: putReg16BE(r, 0, 0); break;                                       // mains_freq
 
-        // Potencia reactiva total (int32, 0.1 var, low word first)
-        case 0x0022:
-            putReg32(r, 0, qRaw);
-            break;
+        // --- status word ---
+        case 0x0306: putReg16BE(r, 0, status); break;                                  // status_word
 
-        // Potencia aparente total (int32, 0.1 VA, low word first)
-        case 0x0024:
-            putReg32(r, 0, sRaw);
-            break;
+        // --- power aggregates ---
+        case 0x0600: putReg32BE(r, 0, (uint32_t)(int32_t)std::lroundf(s_pTotal)); break; // gen_w_total (s32)
+        case 0x0608: putReg32BE(r, 0, (uint32_t)std::lroundf(s_sTotal)); break;          // gen_va_total
+        case 0x0610: putReg32BE(r, 0, (uint32_t)(int32_t)std::lroundf(s_qTotal)); break; // gen_var_total (s32)
+        case 0x0612: putReg16BE(r, 0, (uint16_t)toS16(s_pfTotal, 100.0f)); break;        // gen_pf (s16)
 
-        // Factor de potencia: High byte = Phase C, Low byte = Combined (0.01)
-        case 0x0027: {
-            const uint16_t pfCombined = (uint16_t)clampf(std::lroundf(s_pfTotal * 100.0f), 0.0f, 100.0f);
-            const uint16_t pfPhaseC   = (uint16_t)clampf(std::lroundf(s_pf[2] * 100.0f), 0.0f, 100.0f);
-            putReg16(r, 0, (uint16_t)((pfPhaseC << 8) | pfCombined));
-            break;
-        }
-
-        // Energía activa total (int32, 0.1 kWh, low word first)
-        case 0x003A:
-            putReg32(r, 0, eRaw);
-            break;
+        // --- energy / maintenance ---
+        case 0x0706: putReg32BE(r, 0, s_runSeconds); break;                            // run_seconds
+        case 0x0708: putReg32BE(r, 0, (uint32_t)std::lroundf((float)(s_energyKwh * 10.0))); break; // gen_kwh
+        case 0x0710: putReg32BE(r, 0, s_numStarts); break;                             // num_starts
 
         default:
             r.error_code = ModbusApiError::ERROR_INVALID_PARAMS;

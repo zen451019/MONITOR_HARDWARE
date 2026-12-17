@@ -1,427 +1,253 @@
-// 🔹 Constants
-const CONSTANTS = {
-  LENGTH_MASK: 0x1f,
-  CHANNEL_COUNT: 3,
-  CURRENT_BITS_PER_VALUE: 10,
-  BITS_PER_BYTE: 8,
-};
+// =============================================================================================
+// ChirpStack decoder for the DSE6120 (GenComm) -> LoRaWAN payload.
+// =============================================================================================
+// Wire format (unchanged framing):
+//   [ msgId(1B) ][ timestamp(4B BE, UNIX) ][ activateByte(1B) ][ lenBytes(1B per active bit) ][ dataBlocks ]
+//
+// - activateByte: one bit per group (bit 0..7).
+// - lenBytes: one byte per active bit, in ascending bit order (LSB->MSB); value = number of
+//   4-byte values in that group's data block.
+// - Each value is ALWAYS a 4-byte big-endian int32 (16-bit values are zero/sign-extended by the
+//   firmware). Signed 16-bit fields (power_factor, coolant_temp) arrive sign-extended.
+//
+// Output (data.measurements) is backward compatible with the previous meter codec:
+//   * Legacy keys keep the old shape:  measurements.<key> = { ch1: [ {value, time} ] }
+//     - voltage / current:            measurements.<key> = { ch1:[..], ch2:[..], ch3:[..] }
+//   * New genset keys are additive:    measurements.<key> = { value, unit, time }
+// The legacy keys are sourced from the generator so the platform keeps working; the new keys
+// can be ignored by consumers that do not know them.
+// =============================================================================================
 
 const SENSOR_CONFIG = {
+  // group 0: energy / maintenance
   0: {
     name: "energy",
-    dataSize: "4_bytes", // Each value = 1 byte
-    channels: 1,
-    frecuency: 30000, // 300ms between measurements
-    conversion: (val) => val * 0.1,
-    valueType: "int", // float | int | uint
+    kind: "fields",
+    fields: [
+      { out: "energy",      type: "u32", scale: 0.1, unit: "kWh", legacy: true },
+      { out: "run_seconds", type: "u32", scale: 1,   unit: "s" },
+      { out: "num_starts",  type: "u32", scale: 1,   unit: "" },
+    ],
   },
-  1: {
-    name: "voltage",
-    dataSize: "4_bytes", // Each value = 10 bits packed
-    channels: 3,
-    frecuency: 30000, // 300ms between measurements
-    conversion: (val) => val * 0.1,
-    valueType: "int",
-  },
-  2: {
-    name: "current",
-    dataSize: "4_bytes", // Each value = 10 bits packed
-    channels: 3,
-    frecuency: 30000, // 300ms between measurements
-    conversion: (val) => val * 0.01,
-    valueType: "int",
-  },
+  // group 1: voltage (3 channels -> legacy voltage.ch1..ch3)
+  1: { name: "voltage", kind: "channels", channels: 3, out: "voltage", type: "u32", scale: 0.1, unit: "V" },
+  // group 2: current (3 channels -> legacy current.ch1..ch3)
+  2: { name: "current", kind: "channels", channels: 3, out: "current", type: "u32", scale: 0.1, unit: "A" },
+  // group 3: power (legacy real/apparent/reactive/power_factor)
   3: {
-    name: "real_power",
-    dataSize: "4_bytes", // Each value = 2 bytes
-    channels: 1,
-    frecuency: 30000, // 300ms between measurements
-    conversion: (val) => val * 0.1,
-    valueType: "int",
+    name: "power",
+    kind: "fields",
+    fields: [
+      { out: "real_power",     type: "s32", scale: 1,    unit: "W",   legacy: true },
+      { out: "apparent_power", type: "u32", scale: 1,    unit: "VA",  legacy: true },
+      { out: "reactive_power", type: "s32", scale: 1,    unit: "var", legacy: true },
+      { out: "power_factor",   type: "s16", scale: 0.01, unit: "",    legacy: true },
+    ],
   },
+  // group 4: engine
   4: {
-    name: "apparent_power",
-    dataSize: "4_bytes",
-    channels: 1,
-    frecuency: 30000, // 300ms between measurements
-    conversion: (val) => val * 0.1,
-    valueType: "int",
+    name: "engine",
+    kind: "fields",
+    fields: [
+      { out: "engine_rpm",   type: "u16", scale: 1, unit: "rpm" },
+      { out: "coolant_temp", type: "s16", scale: 1, unit: "C" },
+      { out: "oil_press",    type: "u16", scale: 1, unit: "kPa" },
+    ],
   },
+  // group 5: battery / fuel
   5: {
-    name: "reactive_power",
-    dataSize: "4_bytes",
-    channels: 1,
-    frecuency: 30000, // 300ms between measurements
-    conversion: (val) => val * 0.1,
-    valueType: "int",
+    name: "battery",
+    kind: "fields",
+    fields: [
+      { out: "batt_volts",   type: "u16", scale: 0.1, unit: "V" },
+      { out: "charge_alt_v", type: "u16", scale: 0.1, unit: "V" },
+      { out: "fuel_level",   type: "u16", scale: 1,   unit: "%" },
+    ],
   },
+  // group 6: status
   6: {
-    name: "power_factor",
-    dataSize: "4_bytes",
-    channels: 1,
-    frecuency: 30000, // 300ms between measurements
-    // Register 0x0027: High byte = Phase C, Low byte = Combined (LSB = 0.01).
-    conversion: (val) => (val & 0xff) * 0.01,
-    valueType: "int",
+    name: "status",
+    kind: "fields",
+    fields: [
+      { out: "status_word", type: "u16", scale: 1,   unit: "bits", isStatus: true },
+      { out: "mains_freq",  type: "u16", scale: 0.1, unit: "Hz" },
+    ],
   },
+  // group 7: frequency (legacy frequency)
   7: {
     name: "frequency",
-    dataSize: "4_bytes",
-    channels: 1,
-    frecuency: 30000, // 300ms between measurements
-    conversion: (val) => val * 0.01,
-    valueType: "int",
+    kind: "fields",
+    fields: [
+      { out: "frequency", type: "u16", scale: 0.1, unit: "Hz", legacy: true },
+    ],
   },
 };
 
-// 🔹 Utility Functions
-function validateInput(buffer) {
-  if (!buffer || buffer.length < 5) {
-    throw new Error("Invalid payload: insufficient data length");
-  }
-}
+// DSE status-word alarm bits (see DSE6120 GenComm docs).
+const STATUS_BITS = [
+  { bit: 15, name: "unit_not_configured" },
+  { bit: 13, name: "control_fail" },
+  { bit: 12, name: "shutdown" },
+  { bit: 11, name: "electrical_trip" },
+  { bit: 10, name: "warning" },
+  { bit: 7,  name: "no_sources" },
+  { bit: 6,  name: "controlled_stop" },
+];
 
-function isSensorActive(activationByte, sensorBit) {
-  return (activationByte >> sensorBit) & 1;
-}
+// =============================================================================================
+// Helpers
+// =============================================================================================
 
-function getActiveSensors(activationByte) {
-  const activeSensors = [];
-  for (let bit = 0; bit < 8; bit++) {
-    if (isSensorActive(activationByte, bit)) {
-      activeSensors.push({
-        bit,
-        name: SENSOR_CONFIG[bit].name,
-        config: SENSOR_CONFIG[bit],
-      });
+function readWord(view, offset, type) {
+  switch (type) {
+    case "u32": return view.getUint32(offset, false);
+    case "s32": return view.getInt32(offset, false);
+    case "s16": return view.getInt32(offset, false); // firmware sign-extends s16
+    case "u16":
+    default: {
+      // firmware zero-extends u16 -> int32 read is already correct (positive)
+      const v = view.getInt32(offset, false);
+      return v < 0 ? (v >>> 0) : v;
     }
   }
-  return activeSensors;
 }
 
-// 🔹 Data Processing by Size
-function processByDataSize(
-  rawBytes,
-  dataSize,
-  valueCount,
-  conversion,
-  valueType
-) {
-  let values = [];
-
-  switch (dataSize) {
-    case "1_byte":
-      values = Array.from(rawBytes).slice(0, valueCount);
-      break;
-
-    case "2_bytes":
-      for (
-        let i = 0;
-        i < rawBytes.length && values.length < valueCount;
-        i += 2
-      ) {
-        if (i + 1 < rawBytes.length) {
-          const value = (rawBytes[i] << 8) | rawBytes[i + 1];
-          values.push(value);
-        }
-      }
-      break;
-
-    case "4_bytes": {
-
-      const view = new DataView(
-        rawBytes.buffer,
-        rawBytes.byteOffset,
-        rawBytes.byteLength
-      );
-
-      for (
-        let i = 0;
-        i + 3 < rawBytes.length && values.length < valueCount;
-        i += 4
-      ) {
-        switch (valueType) {
-          case "float":
-            values.push(view.getFloat32(i, false));
-            break;
-          case "uint":
-            values.push(view.getUint32(i, false));
-            break;
-          case "int":
-          default:
-            values.push(view.getInt32(i, false));
-            break;
-        }
-      }
-
-      break;
-    }
-
-    case "10_bits":
-      values = convertPackedBitsToValues(
-        rawBytes,
-        valueCount,
-        CONSTANTS.CURRENT_BITS_PER_VALUE
-      );
-      break;
-
-    default:
-      throw new Error(`Unsupported data size: ${dataSize}`);
+// "Not implemented" / "sensor absent" sentinels documented for the DSE GenComm map.
+function isSentinel(raw, type) {
+  switch (type) {
+    case "u16": return raw >= 0xFFFC && raw <= 0xFFFF;
+    case "s16": return raw >= 0x7FFC && raw <= 0x7FFF;
+    case "u32": return raw === 0xFFFFFFFF;
+    case "s32": return raw === 0x7FFFFFFF;
+    default:    return false;
   }
-
-  return values.map(conversion);
 }
 
-function convertPackedBitsToValues(rawBytes, valueCount, bitsPerValue) {
-  // Para datos de corriente de 10 bits, necesitamos un enfoque diferente
-  // Los valores de 10 bits están empaquetados de manera específica
-
-  const values = [];
-  let bitOffset = 0;
-
-  for (let i = 0; i < valueCount; i++) {
-    let value = 0;
-
-    // Extraer 10 bits desde la posición bitOffset
-    for (let bit = 0; bit < bitsPerValue; bit++) {
-      const byteIndex = Math.floor((bitOffset + bit) / 8);
-      const bitIndex = (bitOffset + bit) % 8;
-
-      if (byteIndex < rawBytes.length) {
-        const bitValue = (rawBytes[byteIndex] >> (7 - bitIndex)) & 1;
-        value = (value << 1) | bitValue;
-      }
-    }
-
-    values.push(value);
-    bitOffset += bitsPerValue;
-  }
-
-  return values;
+function scaleValue(raw, field) {
+  if (isSentinel(raw, field.type)) return null;
+  return raw * field.scale;
 }
 
-// 🔹 Channel Distribution
-function distributeToChannels(values, channelCount) {
-  if (channelCount === 1) {
-    return { ch1: values };
+function decodeStatus(word) {
+  const alarms = {};
+  let any = false;
+  for (const { bit, name } of STATUS_BITS) {
+    const set = ((word >> bit) & 1) === 1;
+    alarms[name] = set;
+    if (set) any = true;
   }
-
-  const valuesPerChannel = Math.floor(values.length / channelCount);
-  const channels = {};
-
-  for (let ch = 0; ch < channelCount; ch++) {
-    const startIndex = ch * valuesPerChannel;
-    const endIndex = startIndex + valuesPerChannel;
-    channels[`ch${ch + 1}`] = values.slice(startIndex, endIndex);
-  }
-
-  return channels;
+  return { any, alarms };
 }
 
-// 🔹 Channel Distribution for Timestamped Data
-function distributeTimestampedToChannels(timestampedValues, channelCount) {
-  if (channelCount === 1) {
-    return { ch1: timestampedValues };
-  }
-
-  const valuesPerChannel = Math.floor(timestampedValues.length / channelCount);
-  const channels = {};
-
-  for (let ch = 0; ch < channelCount; ch++) {
-    const startIndex = ch * valuesPerChannel;
-    const endIndex = startIndex + valuesPerChannel;
-    channels[`ch${ch + 1}`] = timestampedValues.slice(startIndex, endIndex);
-  }
-
-  return channels;
-}
-
-// 🔹 Format Data with Timestamps
-function formatDataWithTimestamps(values, arrivalTime, frequency) {
-  return values.map((value, index) => ({
-    value: value,
-    time: new Date(arrivalTime + (index * frequency)).toISOString(),
-  }));
-}
-
-// 🔹 Header Processing
-function parseHeader(buffer) {
-  let position = 0;
-
-  const messageId = buffer[position++];
-  const timestamp = readUInt32BE(buffer, position);
-  position += 4;
-  const activationByte = buffer[position++];
-
-  return {
-    messageId,
-    timestamp,
-    activationByte,
-    position,
-  };
-}
-
-// 🔹 Length Descriptors Extraction
-function extractLengthDescriptors(buffer, position, activeSensors) {
-  const descriptors = new Map();
-  let currentPos = position;
-
-  for (const sensor of activeSensors) {
-    const lengthByte = buffer[currentPos++];
-    const dataLength = lengthByte & CONSTANTS.LENGTH_MASK;
-    descriptors.set(sensor.bit, dataLength);
-  }
-
-  return { descriptors, newPosition: currentPos };
-}
-
-// 🔹 Generic Sensor Data Processing
-function processSensorData(buffer, position, sensor, dataLength, arrivalTime) {
-  const config = sensor.config;
-  let rawBytes, processedValues, channelData;
-
-  // Calculate total values and bytes needed based on config
-  let totalValues, totalBytes;
-
-  switch (config.dataSize) {
-    case "1_byte":
-      totalValues = config.channels * dataLength;
-      totalBytes = totalValues;
-      break;
-      
-    case "2_bytes":
-      totalValues = config.channels * dataLength;
-      totalBytes = totalValues * 2;
-      break;
-      
-    case "4_bytes":
-        totalValues = dataLength;
-        totalBytes = totalValues * 4;
-        break;
-        
-    case "10_bits":
-      totalValues = dataLength;
-      const totalBits = totalValues * CONSTANTS.CURRENT_BITS_PER_VALUE;
-      totalBytes = Math.ceil(totalBits / CONSTANTS.BITS_PER_BYTE);
-      break;
-    default:
-      throw new Error(`Unsupported data size: ${config.dataSize}`);
-  }
-
-  // Extract raw bytes
-  rawBytes = buffer.slice(position, position + totalBytes);
-
-  // Process data based on dataSize
-  processedValues = processByDataSize(
-    rawBytes,
-    config.dataSize,
-    totalValues,
-    config.conversion,
-    config.valueType
-  );
-
-  // Distribute to channels
-  if (config.channels === 1) {
-    // Single channel
-    const formattedValues = formatDataWithTimestamps(processedValues, arrivalTime, config.frecuency);
-    channelData = { ch1: formattedValues };
-  } else {
-        // Multiple channels - split values evenly
-        channelData = {};
-
-        // Inicializar los canales
-        for (let ch = 0; ch < config.channels; ch++) {
-            channelData[`ch${ch + 1}`] = [];
-        }
-
-        // Distribuir los valores en round-robin
-        processedValues.forEach((value, index) => {
-            const channel = (index % config.channels) + 1;
-
-            channelData[`ch${channel}`].push({
-                value,
-                time: new Date(
-                    arrivalTime +
-                    Math.floor(index / config.channels) * config.frecuency
-                ).toISOString(),
-            });
-        });
-  }
-
-  return {
-    data: channelData,
-    newPosition: position + totalBytes,
-  };
-}
-
-// 🔹 Buffer Helper Functions
 function readUInt32BE(buffer, offset) {
   return (
-    (buffer[offset] << 24) |
-    (buffer[offset + 1] << 16) |
-    (buffer[offset + 2] << 8) |
-    buffer[offset + 3]
+    ((buffer[offset] << 24) |
+      (buffer[offset + 1] << 16) |
+      (buffer[offset + 2] << 8) |
+      buffer[offset + 3]) >>> 0
   );
 }
 
-// 🔹 ChirpStack Export
+// =============================================================================================
+// ChirpStack entry point
+// =============================================================================================
+
 function decodeUplink(input) {
   try {
     const hexArray = input.bytes;
     if (!hexArray || !Array.isArray(hexArray)) {
       throw new Error("Invalid input: 'bytes' array is required");
     }
-
     const buffer = new Uint8Array(hexArray);
-    validateInput(buffer);
-
-    // Parse header
-    const header = parseHeader(buffer);
-    const activeSensors = getActiveSensors(header.activationByte);
-    let currentPosition = header.position;
-
-    // Extract length descriptors
-    const { descriptors, newPosition } = extractLengthDescriptors(
-      buffer,
-      currentPosition,
-      activeSensors
-    );
-    currentPosition = newPosition;
-
-    // Calculate arrival time (current timestamp)
-    const arrivalTime = Date.now();
-
-    // Initialize result
-    const result = {
-      data: {
-        id: header.messageId,
-        relative_timestamp: header.timestamp,
-        arrival_date: new Date(arrivalTime).toISOString(),
-        active_sensors: activeSensors.map((s) => s.name),
-        measurements: {}
-      }
-    };
-
-    // Process each active sensor
-    for (const sensor of activeSensors) {
-      const dataLength = descriptors.get(sensor.bit);
-      const sensorResult = processSensorData(
-        buffer,
-        currentPosition,
-        sensor,
-        dataLength,
-        arrivalTime
-      );
-
-      result.data.measurements[sensor.name] = sensorResult.data;
-      currentPosition = sensorResult.newPosition;
+    if (buffer.length < 6) {
+      throw new Error("Invalid payload: insufficient data length");
     }
 
-    return result;
-  } catch (error) {
+    const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+
+    // --- Header ---
+    let pos = 0;
+    const messageId = buffer[pos++];
+    const timestamp = readUInt32BE(buffer, pos);
+    pos += 4;
+    const activateByte = buffer[pos++];
+
+    // --- Active groups, in ascending bit order ---
+    const activeBits = [];
+    for (let bit = 0; bit < 8; bit++) {
+      if ((activateByte >> bit) & 1) activeBits.push(bit);
+    }
+
+    // --- Length descriptor per active group ---
+    const lengths = {};
+    for (const bit of activeBits) {
+      lengths[bit] = buffer[pos++] & 0x1f;
+    }
+
+    const arrivalTime = Date.now();
+    const arrivalIso = new Date(arrivalTime).toISOString();
+    const measurements = {};
+
+    // --- Data blocks ---
+    for (const bit of activeBits) {
+      const cfg = SENSOR_CONFIG[bit];
+      if (!cfg) {
+        throw new Error(`No configuration for active bit ${bit}`);
+      }
+      const n = lengths[bit] || 0;
+
+      if (cfg.kind === "channels") {
+        const channels = {};
+        for (let i = 0; i < n; i++) {
+          if (pos + 4 > buffer.length) throw new Error("Payload truncated");
+          const raw = readWord(view, pos, cfg.type);
+          pos += 4;
+          const value = isSentinel(raw, cfg.type) ? null : raw * cfg.scale;
+          channels[`ch${i + 1}`] = [{ value, time: arrivalIso }];
+        }
+        measurements[cfg.out] = channels;
+      } else {
+        for (let i = 0; i < n; i++) {
+          if (pos + 4 > buffer.length) throw new Error("Payload truncated");
+          const field = cfg.fields[i];
+          const raw = readWord(view, pos, field ? field.type : "u32");
+          pos += 4;
+          if (!field) continue; // extra values beyond known fields: ignore
+
+          const value = scaleValue(raw, field);
+
+          if (field.legacy) {
+            // Keep the previous meter codec shape for the platform.
+            measurements[field.out] = { ch1: [{ value, time: arrivalIso }] };
+          } else if (field.isStatus) {
+            measurements[field.out] = {
+              value,
+              unit: field.unit,
+              time: arrivalIso,
+              alarms: value === null ? null : decodeStatus(raw),
+            };
+          } else {
+            measurements[field.out] = { value, unit: field.unit, time: arrivalIso };
+          }
+        }
+      }
+    }
+
     return {
-      error: `Decoding failed: ${error.message}`,
-      raw_input: input,
+      data: {
+        id: messageId,
+        relative_timestamp: timestamp,
+        arrival_date: arrivalIso,
+        active_sensors: activeBits.map((b) => SENSOR_CONFIG[b].name),
+        measurements,
+      },
     };
+  } catch (error) {
+    return { error: `Decoding failed: ${error.message}`, raw_input: input };
   }
+}
+
+// Expose for Node-based tests (ignored by ChirpStack).
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { decodeUplink };
 }
