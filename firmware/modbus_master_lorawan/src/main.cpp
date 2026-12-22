@@ -20,7 +20,7 @@
 #include "ModbusClientRTU.h"
 #include "ModbusAPI.h"
 #include "ModbusConfig.h"
-#include "loraconfig.h"
+#include "Credentials.h"
 #include "SensorRegistry.h"
 #include "SensorSimulator.h"
 #include "Log.h"

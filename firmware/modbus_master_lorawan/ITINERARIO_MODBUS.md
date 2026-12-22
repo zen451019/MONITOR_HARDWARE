@@ -168,8 +168,8 @@ pio run -e ttgo-lora32-v21-sim -t upload
 - El modelo (`include/SensorSimulator.h`, `src/SensorSimulator.cpp`) emite los **mismos 22
   registros DSE** (big-endian, s16 correctos): ~127 V L-N, 60 Hz, 1800 rpm, refrigerante,
   aceite, batería, combustible y energía, con inyección de fallas.
-- `codec.js` decodifica el mismo payload: mantiene las claves legacy (`energy`, `voltage`,
+- `codecs/dse6120.js` decodifica el mismo payload: mantiene las claves legacy (`energy`, `voltage`,
   `current`, `real_power`, `apparent_power`, `reactive_power`, `power_factor`, `frequency`)
   y agrega las nuevas (`run_seconds`, `num_starts`, `engine_rpm`, `coolant_temp`, `oil_press`,
-  `batt_volts`, `charge_alt_v`, `fuel_level`, `status_word`, `mains_freq`). Las sentinelas
+  `battery`, `charge_alt_v`, `fuel_level`, `status_word`, `mains_freq`). Las sentinelas
   (`0xFFFF`/`0x7FFF`/`0xFFFFFFFF`) se entregan como `null`.

@@ -4,5 +4,5 @@
 .vscode/launch.json
 .vscode/ipch
 
-# Local LoRaWAN credentials (do not commit real keys)
-include/loraconfig.h
+# Local LoRaWAN credentials per device profile (do not commit real keys)
+include/credentials/**/loraconfig.h

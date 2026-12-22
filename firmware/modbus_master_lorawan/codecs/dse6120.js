@@ -59,7 +59,9 @@ const SENSOR_CONFIG = {
     name: "battery",
     kind: "fields",
     fields: [
-      { out: "batt_volts",   type: "u16", scale: 0.1, unit: "V" },
+      // TEST: replicate battery as 3 channels (ch1..ch3) for platforms expecting
+      // the same channel shape as voltage/current.
+      { out: "battery",      type: "u16", scale: 0.1, unit: "V", channels: 3 },
       { out: "charge_alt_v", type: "u16", scale: 0.1, unit: "V" },
       { out: "fuel_level",   type: "u16", scale: 1,   unit: "%" },
     ],
@@ -216,7 +218,14 @@ function decodeUplink(input) {
 
           const value = scaleValue(raw, field);
 
-          if (field.legacy) {
+          if (field.channels) {
+            // TEST: emit the same value repeated across N channels (legacy shape).
+            const channels = {};
+            for (let c = 1; c <= field.channels; c++) {
+              channels[`ch${c}`] = [{ value, time: arrivalIso }];
+            }
+            measurements[field.out] = channels;
+          } else if (field.legacy) {
             // Keep the previous meter codec shape for the platform.
             measurements[field.out] = { ch1: [{ value, time: arrivalIso }] };
           } else if (field.isStatus) {
