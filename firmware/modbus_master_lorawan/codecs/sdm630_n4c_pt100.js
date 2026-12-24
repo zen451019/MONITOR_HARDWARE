@@ -34,30 +34,28 @@ const SENSOR_CONFIG = {
       { out: "power_factor", type: "f32", scale: 1, unit: "", legacy: true },
     ],
   },
+  // PROVISIONAL: la plataforma aun no tiene presion ni temperatura; se exponen
+  // como humidity y luminosity en un solo canal. Los valores reales siguen
+  // siendo presion (bar) y temperatura (C).
   4: {
-    name: "pressure",
+    name: "humidity",
     kind: "fields",
     fields: [
-      {
-        out: "pressure_bar",
-        type: "u32",
-        unit: "bar",
-        convert: n4cRawToPressureBar,
-      },
+      { out: "humidity", type: "u32", convert: n4cRawToPressureBar, channels: 1 },
     ],
   },
   5: {
-    name: "water_temperature",
+    name: "luminosity",
     kind: "fields",
     fields: [
-      { out: "water_temp_c", type: "s16", scale: 0.1, unit: "C" },
+      { out: "luminosity", type: "s16", scale: 0.1, channels: 1 },
     ],
   },
   6: {
     name: "pt100_resistance",
     kind: "fields",
     fields: [
-      { out: "pt100_resistance_ohm", type: "u16", scale: 0.1, unit: "ohm" },
+      { out: "pt100_resistance_ohm", type: "u16", scale: 0.1, unit: "ohm", channels: 1 },
     ],
   },
   7: {
@@ -174,7 +172,13 @@ function decodeUplink(input) {
 
           const value = scaleValue(raw, field);
 
-          if (field.legacy) {
+          if (field.channels) {
+            const channels = {};
+            for (let c = 1; c <= field.channels; c++) {
+              channels[`ch${c}`] = [{ value, time: arrivalIso }];
+            }
+            measurements[field.out] = channels;
+          } else if (field.legacy) {
             measurements[field.out] = { ch1: [{ value, time: arrivalIso }] };
           } else {
             measurements[field.out] = { value, unit: field.unit, time: arrivalIso };

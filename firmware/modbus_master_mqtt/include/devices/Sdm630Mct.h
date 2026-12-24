@@ -10,7 +10,7 @@
 #include "SparkplugConfig.h"
 
 // =================================================================================================
-// Eastron SDM630MCT (referencia: archive/master_lora/2026-06-03_sdm630/)
+// Eastron SDM630MCT (referencia: docs/modbus-devices/sdm630mct/)
 // =================================================================================================
 // Slave 1 (direccion del medidor de pruebas), FC 0x04 (input registers),
 // valores IEEE-754 binary32 de 32 bits, registro MSB primero y byte alto

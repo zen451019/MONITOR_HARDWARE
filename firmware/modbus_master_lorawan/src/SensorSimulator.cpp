@@ -286,12 +286,12 @@ ModbusApiResult sim_read_registers(uint8_t slaveId, uint8_t functionCode,
 
     switch (startAddr) {
         // --- engine / plant (16-bit) ---
-        case 0x0400: putReg16BE(r, 0, toU16(s_oilPress, 1.0f)); break;                 // oil_press
-        case 0x0401: putReg16BE(r, 0, (uint16_t)toS16(s_coolant, 1.0f)); break;        // coolant_temp (s16)
+        case 0x0400: putReg16BE(r, 0, toU16(s_oilPress, 1.0f)); break;                 // oil_pressure (kPa)
+        case 0x0401: putReg16BE(r, 0, (uint16_t)toS16(s_coolant, 1.0f)); break;        // temperature (s16)
         case 0x0403: putReg16BE(r, 0, toU16(s_fuelLevel, 1.0f)); break;                // fuel_level
         case 0x0404: putReg16BE(r, 0, toU16(s_altVolts, 10.0f)); break;                // charge_alt_v
         case 0x0405: putReg16BE(r, 0, toU16(s_battVolts, 10.0f)); break;               // batt_volts
-        case 0x0406: putReg16BE(r, 0, (uint16_t)rpm); break;                           // engine_rpm
+        case 0x0406: putReg16BE(r, 0, (uint16_t)rpm); break;                           // rotation_speed
         case 0x0407: putReg16BE(r, 0, toU16(s_freq, 10.0f)); break;                    // gen_freq
 
         // --- generator voltages (32-bit, 0.1 V) ---

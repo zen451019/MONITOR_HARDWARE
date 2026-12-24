@@ -16,7 +16,7 @@
 //   bit 1 = voltage     : gen_v_l1n / l2n / l3n   (3 channels)
 //   bit 2 = current     : gen_i_l1 / l2 / l3      (3 channels)
 //   bit 3 = power       : gen_w_total, gen_va_total, gen_var_total, gen_pf
-//   bit 4 = engine      : engine_rpm, coolant_temp, oil_press
+//   bit 4 = engine      : rotation_speed, temperature, oil_pressure
 //   bit 5 = battery     : batt_volts, charge_alt_v, fuel_level
 //   bit 6 = status      : status_word, mains_freq
 //   bit 7 = frequency   : gen_freq

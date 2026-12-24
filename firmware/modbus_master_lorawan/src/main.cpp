@@ -47,13 +47,30 @@ struct SensorDataPayload {
 // Legacy LMIC used sub-band 7 (channels 56-63); its RadioLib equivalent is sub-band 8.
 static const uint8_t LORAWAN_SUB_BAND = 8;
 
+#ifndef TEST_SINGLE_CHANNEL
+#define TEST_SINGLE_CHANNEL 0
+#endif
+
+#ifndef TEST_LORAWAN_FREQ_HZ
+#define TEST_LORAWAN_FREQ_HZ 902300000UL
+#endif
+
+#ifndef TEST_LORAWAN_DR
+#define TEST_LORAWAN_DR 3
+#endif
+
 // Application ports.
 static const uint8_t FPORT_DATA = 1;   // uplink: sensor payload
 static const uint8_t FPORT_CMD  = 2;   // downlink: control commands
 
 // TTGO LoRa32 v2.1 pinout: NSS=18, DIO0=26, RST=23, DIO1=33.
 static SX1276 radio = new Module(18, 26, 23, 33);
+#if TEST_SINGLE_CHANNEL
+static LoRaWANBand_t s_testBand = US915;
+static LoRaWANNode node(&radio, &s_testBand, LORAWAN_SUB_BAND);
+#else
 static LoRaWANNode node(&radio, &US915, LORAWAN_SUB_BAND);
+#endif
 
 // =================================================================================================
 // Runtime-mutable state (control via downlink)
@@ -392,6 +409,13 @@ static void handleDownlink(const uint8_t* data, size_t len, const LoRaWANEvent_t
 }
 
 void initLoRa() {
+#if TEST_SINGLE_CHANNEL
+    s_testBand.txSpans[0].freqStart = TEST_LORAWAN_FREQ_HZ / 100UL;
+    s_testBand.txSpans[0].freqStep = 0;
+    LOG_I("LoRaWAN TEST: frecuencia fija %.3f MHz, DR%u",
+          (double)TEST_LORAWAN_FREQ_HZ / 1000000.0, (unsigned)TEST_LORAWAN_DR);
+#endif
+
     int16_t state = radio.begin();
     if (state != RADIOLIB_ERR_NONE) {
         LOG_E("LoRaWAN: radio.begin() falló (%d).", state);
@@ -415,7 +439,11 @@ void initLoRa() {
 
     // Same settings as the legacy LMIC version.
     node.setADR(false);
+#if TEST_SINGLE_CHANNEL
+    node.setDatarate(TEST_LORAWAN_DR);
+#else
     node.setDatarate(3);       // US915 DR3 = SF7/125 kHz
+#endif
     node.setTxPower(20);
 }
 

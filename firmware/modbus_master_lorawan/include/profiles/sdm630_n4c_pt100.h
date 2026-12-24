@@ -33,7 +33,7 @@ const ModbusRequest kRequests[] = {
     {DEV_SDM630, 0x003E, 2, 3, (uint8_t)(SENSOR_ID_EXT_START + 0), false, false},
     {DEV_SDM630, 0x0046, 2, 0, (uint8_t)(SENSOR_ID_EXT_START + 4), false, false},
 
-    {DEV_N4C,    0x0000, 1, 0, (uint8_t)(SENSOR_ID_EXT_START + 1), false, false},
+    {DEV_N4C,    0x0001, 1, 0, (uint8_t)(SENSOR_ID_EXT_START + 1), false, false},
     {DEV_PT2X,   0x0000, 1, 0, (uint8_t)(SENSOR_ID_EXT_START + 2), false, true },
     {DEV_PT2X,   0x0020, 1, 0, (uint8_t)(SENSOR_ID_EXT_START + 3), false, false},
 };

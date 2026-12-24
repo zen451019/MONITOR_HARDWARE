@@ -34,7 +34,7 @@ const ModbusDeviceCfg kDeviceCfg[] = {
 //   1 voltage      : gen_v_l1n, gen_v_l2n, gen_v_l3n
 //   2 current      : gen_i_l1, gen_i_l2, gen_i_l3
 //   3 power        : gen_w_total, gen_va_total, gen_var_total, gen_pf
-//   4 engine       : engine_rpm, coolant_temp, oil_press
+//   4 engine       : rotation_speed, temperature, oil_pressure (raw kPa, codec outputs psi)
 //   5 battery      : batt_volts, charge_alt_v, fuel_level
 //   6 status       : status_word, mains_freq
 //   7 frequency    : gen_freq
@@ -62,9 +62,9 @@ const ModbusRequest kRequests[] = {
     {DEV_DSE6120, 0x0612, 1, 3, (uint8_t)(SENSOR_ID_EXT_START + 0), false, true }, // gen_pf (s16, 0.01)
 
     // --- Bit 4 "engine" ---
-    {DEV_DSE6120, 0x0406, 1, 0, (uint8_t)(SENSOR_ID_EXT_START + 1), false, false}, // engine_rpm (u16, rpm)
-    {DEV_DSE6120, 0x0401, 1, 1, (uint8_t)(SENSOR_ID_EXT_START + 1), false, true }, // coolant_temp (s16, C)
-    {DEV_DSE6120, 0x0400, 1, 2, (uint8_t)(SENSOR_ID_EXT_START + 1), false, false}, // oil_press (u16, kPa)
+    {DEV_DSE6120, 0x0406, 1, 0, (uint8_t)(SENSOR_ID_EXT_START + 1), false, false}, // rotation_speed (u16, rpm)
+    {DEV_DSE6120, 0x0401, 1, 1, (uint8_t)(SENSOR_ID_EXT_START + 1), false, true }, // temperature (s16, C)
+    {DEV_DSE6120, 0x0400, 1, 2, (uint8_t)(SENSOR_ID_EXT_START + 1), false, false}, // oil_pressure (u16, kPa; codec converts to psi)
 
     // --- Bit 5 "battery" ---
     {DEV_DSE6120, 0x0405, 1, 0, (uint8_t)(SENSOR_ID_EXT_START + 2), false, false}, // batt_volts (u16, 0.1 V)

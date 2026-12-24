@@ -51,9 +51,9 @@ El orden de la tabla = orden en que los valores se concatenan dentro de cada gru
 | 11 | 3 power | `0x0608` | 2 | u32 VA | no | gen_va_total |
 | 12 | 3 power | `0x0610` | 2 | s32 var | no | gen_var_total |
 | 13 | 3 power | `0x0612` | 1 | **s16** ×0.01 | **sí** | gen_pf |
-| 14 | 4 engine | `0x0406` | 1 | u16 rpm | no | engine_rpm |
-| 15 | 4 engine | `0x0401` | 1 | **s16** C | **sí** | coolant_temp |
-| 16 | 4 engine | `0x0400` | 1 | u16 kPa | no | oil_press |
+| 14 | 4 engine | `0x0406` | 1 | u16 rpm | no | rotation_speed |
+| 15 | 4 engine | `0x0401` | 1 | **s16** C | **sí** | temperature |
+| 16 | 4 engine | `0x0400` | 1 | u16 kPa (codec -> psi) | no | oil_pressure |
 | 17 | 5 battery | `0x0405` | 1 | u16 ×0.1 V | no | batt_volts |
 | 18 | 5 battery | `0x0404` | 1 | u16 ×0.1 V | no | charge_alt_v |
 | 19 | 5 battery | `0x0403` | 1 | u16 % | no | fuel_level |
@@ -170,6 +170,6 @@ pio run -e ttgo-lora32-v21-sim -t upload
   aceite, batería, combustible y energía, con inyección de fallas.
 - `codecs/dse6120.js` decodifica el mismo payload: mantiene las claves legacy (`energy`, `voltage`,
   `current`, `real_power`, `apparent_power`, `reactive_power`, `power_factor`, `frequency`)
-  y agrega las nuevas (`run_seconds`, `num_starts`, `engine_rpm`, `coolant_temp`, `oil_press`,
+  y agrega las nuevas (`run_seconds`, `num_starts`, `rotation_speed`, `temperature`, `oil_pressure`,
   `battery`, `charge_alt_v`, `fuel_level`, `status_word`, `mains_freq`). Las sentinelas
   (`0xFFFF`/`0x7FFF`/`0xFFFFFFFF`) se entregan como `null`.

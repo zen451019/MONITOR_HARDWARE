@@ -43,12 +43,16 @@ file. If a value here disagrees with code, the code wins — and this file is st
 4. `include/SparkplugConfig.h` — datatypes, aliases, limits.
 5. `src/main.cpp` — tasks, state machine, queue, publish flow.
 6. `src/SparkplugB.cpp` — topics, bdSeq, birth/death/data encode/decode.
+7. For Modbus register maps or device specs: `docs/modbus-devices/README.md`
+   (shared across subprojects; for the active profile start with
+   `docs/modbus-devices/sdm630mct/modbus-rtu.md` and `notas-fuente.md`).
 
 **Ignore unless the task requires it:**
 
 - `.pio/`, `.venv/`, `__pycache__/`, `*.pyc`
 - `tools/sparkplug/python/sparkplug_b_pb2.py` (generated)
-- `docs/` at repo root (large Doxygen dump)
+- `docs/` at repo root (large Doxygen dump), **except** `docs/modbus-devices/`
+  (shared Modbus device references; read when working on Modbus devices/profiles)
 - `archive/` at repo root (legacy versions)
 - `PRESENTACION_SPARKPLUG.md` was removed; do not look for it
 - `src/sparkplug_b.pb.c` and `include/sparkplug_b.pb.h` (nanopb-generated)

@@ -8,12 +8,13 @@
 // - lenBytes: one byte per active bit, in ascending bit order (LSB->MSB); value = number of
 //   4-byte values in that group's data block.
 // - Each value is ALWAYS a 4-byte big-endian int32 (16-bit values are zero/sign-extended by the
-//   firmware). Signed 16-bit fields (power_factor, coolant_temp) arrive sign-extended.
+//   firmware). Signed 16-bit fields (power_factor, temperature) arrive sign-extended.
 //
 // Output (data.measurements) is backward compatible with the previous meter codec:
 //   * Legacy keys keep the old shape:  measurements.<key> = { ch1: [ {value, time} ] }
 //     - voltage / current:            measurements.<key> = { ch1:[..], ch2:[..], ch3:[..] }
-//   * New genset keys are additive:    measurements.<key> = { value, unit, time }
+//   * New genset scalar keys also use channel shape (ch1 only): measurements.<key> = { ch1: [ {value, time} ] }
+//   * Status key keeps its special shape: measurements.status_word = { value, unit, time, alarms }
 // The legacy keys are sourced from the generator so the platform keeps working; the new keys
 // can be ignored by consumers that do not know them.
 // =============================================================================================
@@ -49,9 +50,9 @@ const SENSOR_CONFIG = {
     name: "engine",
     kind: "fields",
     fields: [
-      { out: "engine_rpm",   type: "u16", scale: 1, unit: "rpm" },
-      { out: "coolant_temp", type: "s16", scale: 1, unit: "C" },
-      { out: "oil_press",    type: "u16", scale: 1, unit: "kPa" },
+      { out: "rotation_speed", type: "u16", scale: 1, unit: "rpm", channels: 1 },
+      { out: "temperature",    type: "s16", scale: 1, unit: "C",   channels: 1 },
+      { out: "oil_pressure", type: "u16", scale: 0.1450377377, unit: "psi", channels: 1, round: 1 },
     ],
   },
   // group 5: battery / fuel
@@ -59,11 +60,10 @@ const SENSOR_CONFIG = {
     name: "battery",
     kind: "fields",
     fields: [
-      // TEST: replicate battery as 3 channels (ch1..ch3) for platforms expecting
-      // the same channel shape as voltage/current.
-      { out: "battery",      type: "u16", scale: 0.1, unit: "V", channels: 3 },
-      { out: "charge_alt_v", type: "u16", scale: 0.1, unit: "V" },
-      { out: "fuel_level",   type: "u16", scale: 1,   unit: "%" },
+      // Firmware sends a single battery channel: emit only ch1 (no ch2/ch3 replication).
+      { out: "battery",      type: "u16", scale: 0.1, unit: "V", channels: 1 },
+      { out: "charge_alt_v", type: "u16", scale: 0.1, unit: "V", channels: 1 },
+      { out: "fuel_level",   type: "u16", scale: 1,   unit: "%", channels: 1 },
     ],
   },
   // group 6: status
@@ -72,7 +72,7 @@ const SENSOR_CONFIG = {
     kind: "fields",
     fields: [
       { out: "status_word", type: "u16", scale: 1,   unit: "bits", isStatus: true },
-      { out: "mains_freq",  type: "u16", scale: 0.1, unit: "Hz" },
+      { out: "mains_freq",  type: "u16", scale: 0.1, unit: "Hz", channels: 1 },
     ],
   },
   // group 7: frequency (legacy frequency)
@@ -127,7 +127,12 @@ function isSentinel(raw, type) {
 
 function scaleValue(raw, field) {
   if (isSentinel(raw, field.type)) return null;
-  return raw * field.scale;
+  const value = raw * field.scale;
+  if (field.round !== undefined) {
+    const factor = Math.pow(10, field.round);
+    return Math.round(value * factor) / factor;
+  }
+  return value;
 }
 
 function decodeStatus(word) {
